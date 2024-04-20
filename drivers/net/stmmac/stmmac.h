@@ -5,6 +5,20 @@
 #ifndef __STMMAC_PLATFORM_DATA
 #define __STMMAC_PLATFORM_DATA
 
+#include <string.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdarg.h>
+
+#include <rte_common.h>
+#include <rte_memcpy.h>
+#include <rte_byteorder.h>
+#include <rte_cycles.h>
+#include <rte_spinlock.h>
+#include <rte_log.h>
+#include <rte_io.h>
+
 #define __iomem
 typedef uint8_t		u8;
 typedef int8_t		s8;
@@ -12,6 +26,7 @@ typedef uint16_t	u16;
 typedef uint32_t	u32;
 typedef int32_t		s32;
 typedef uint64_t	u64;
+
 #ifndef LINUX_MACROS
 #ifndef BITS_PER_LONG
 #define BITS_PER_LONG	(__SIZEOF_LONG__ * 8)
@@ -33,6 +48,7 @@ typedef uint64_t	u64;
 	(((~0ULL) << (l)) & (~0ULL >> (BITS_PER_LONG_LONG - 1 - (h))))
 #endif /* GENMASK_ULL */
 #endif /* LINUX_MACROS */
+
 #define cpu_to_be16(o) rte_cpu_to_be_16(o)
 #define cpu_to_be32(o) rte_cpu_to_be_32(o)
 #define cpu_to_be64(o) rte_cpu_to_be_64(o)
@@ -41,6 +57,7 @@ typedef uint64_t	u64;
 #define be32_to_cpu(o) rte_be_to_cpu_32(o)
 #define be64_to_cpu(o) rte_be_to_cpu_64(o)
 #define le32_to_cpu(o) rte_le_to_cpu_32(o)
+
 #define DIV_ROUND_UP(n, d) (((n) + (d) - 1) / (d))
 #define DELAY(x) rte_delay_us(x)
 #define udelay(x) DELAY(x)
@@ -48,8 +65,9 @@ typedef uint64_t	u64;
 #define usleep_range(min, max) msleep(DIV_ROUND_UP(min, 1000))
 #define lower_32_bits(x) ((uint32_t)(x))
 #define upper_32_bits(x) ((uint32_t)(((x) >> 16) >> 16))
-#define writel(v, p) rte_write32(v, (uint8_t *)p)//({*(volatile unsigned int *)(p) = (v); })
+#define writel(v, p) rte_write32(v, (uint8_t *)p)
 #define readl(p) rte_read32((uint8_t *)p)
+
 #define min(a, b) RTE_MIN(a, b)
 #define max(a, b) RTE_MAX(a, b)
 

@@ -42,7 +42,7 @@ struct stmmac_desc_ops {
 	/* Invoked by the xmit function to prepare the tx descriptor */
 	void (*prepare_tx_desc)(struct dma_desc *p, int is_fs, int len,
 			bool csum_flag, int mode, bool tx_own, bool ls,
-			unsigned int tot_pkt_len);
+			unsigned int tot_pkt_len, bool last_desc);
 	void (*prepare_tso_tx_desc)(struct dma_desc *p, int is_fs, int len1,
 			int len2, bool tx_own, bool ls, unsigned int tcphdrlen,
 			unsigned int tcppayloadlen);
@@ -67,7 +67,7 @@ struct stmmac_desc_ops {
 	int (*get_rx_frame_len)(struct dma_desc *p, int rx_coe_type);
 	/* Return the reception status looking at the RDES1 */
 	int (*rx_status)(struct rte_eth_stats *x,  struct dma_desc *p,
-			 unsigned int *len);
+			 unsigned int *len, int rx_coe_type);
 	void (*rx_extended_status)(void *data, struct stmmac_extra_stats *x,
 			struct dma_extended_desc *p);
 	/* Set tx timestamp enable bit */

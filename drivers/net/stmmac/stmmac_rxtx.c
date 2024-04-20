@@ -44,10 +44,10 @@ stmmac_recv_pkts(void *rxq, struct rte_mbuf **rx_pkts,
 		entry = rx_q->cur_rx;
 		p = rx_q->dma_rx + entry;
 		/* read the status of the incoming frame */
-		status = rte_le_to_cpu_32(p->des3);
-		if (status & BIT(31))
+		status = stmmac_rx_status(rx_q->private, stats, p, &pkt_len,
+					  rx_q->private->plat->rx_coe);
+		if (status != good_frame)
 			break;
-
 		rte_rmb();
 
 		new_mbuf = rte_pktmbuf_alloc(pool);
@@ -64,8 +64,6 @@ stmmac_recv_pkts(void *rxq, struct rte_mbuf **rx_pkts,
 			dcivac((uint8_t *)new_data + i);
 		}
 		dsb(sy);
-
-		pkt_len = status & RDES3_PACKET_SIZE_MASK;
 
 		/*	If frame length is greater than skb buffer size
 		 *	(preallocated during init) then the packet is
@@ -104,7 +102,8 @@ stmmac_recv_pkts(void *rxq, struct rte_mbuf **rx_pkts,
 		mbuf->ol_flags = RTE_MBUF_F_RX_IP_CKSUM_GOOD;
 		p->des3 = 0;
 		p->des2 = 0;
-		p->des1 = 0;
+		if (rx_q->private->plat->has_gmac4)
+			p->des1 = 0;
 		p->des0 = 0;
 
 		rx_tail_addr = rx_q->dma_rx_phy +
@@ -142,6 +141,7 @@ stmmac_xmit_pkts(void *tx_queue, struct rte_mbuf **tx_pkts, uint16_t nb_pkts)
 	uint32_t tx_tail_addr;
 	int status, i;
 	void *txdata;
+	bool last_desc = false;
 
 	base = (entry + nb_pkts) & (tx_q->dma_tx_size - 1);
 	desc = tx_q->dma_tx + base;
@@ -166,7 +166,8 @@ stmmac_xmit_pkts(void *tx_queue, struct rte_mbuf **tx_pkts, uint16_t nb_pkts)
 
 		desc->des3 = 0;
 		desc->des2 = 0;
-		desc->des1 = 0;
+		if (tx_q->private->plat->has_gmac4)
+			desc->des1 = 0;
 		desc->des0 = 0;
 
 		mbuf = *(tx_pkts);
@@ -186,6 +187,7 @@ stmmac_xmit_pkts(void *tx_queue, struct rte_mbuf **tx_pkts, uint16_t nb_pkts)
 			return -1;
 		}
 
+		last_desc = (entry == (tx_q->dma_tx_size - 1));
 		/* Save mbuf pointer */
 		tx_q->tx_mbuf[entry] = mbuf;
 		pkt_transmitted++;
@@ -201,10 +203,11 @@ stmmac_xmit_pkts(void *tx_queue, struct rte_mbuf **tx_pkts, uint16_t nb_pkts)
 
 		/* Prepare the first descriptor setting the OWN bit too */
 		stmmac_prepare_tx_desc(tx_q->private, desc, 1, buflen,
-				       1, tx_q->private->mode, 1, 1, buflen);
+				       1, tx_q->private->mode, 1, 1, buflen, last_desc);
 	}
 
 	if (pkt_transmitted) {
+		stmmac_enable_dma_transmission(tx_q->private, tx_q->private->ioaddr_v);
 		wmb();
 		stmmac_set_tx_tail_ptr(tx_q->private, tx_q->private->ioaddr_v, tx_tail_addr, 0);
 	}

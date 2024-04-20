@@ -14,5 +14,10 @@ sources = files(
         'dwmac4_core.c',
         'dwmac4_dma.c',
         'dwmac4_descs.c',
-	'mmc_core.c'
+	'mmc_core.c',
+        'dwmac1000_core.c',
+        'dwmac1000_dma.c',
+	'dwmac_lib.c',
+        'norm_desc.c',
+        'ring_mode.c'
 )

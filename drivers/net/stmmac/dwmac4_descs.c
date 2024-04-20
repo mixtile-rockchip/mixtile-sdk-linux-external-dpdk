@@ -36,7 +36,8 @@ static int dwmac4_wrback_get_tx_status(struct rte_eth_stats *x,
 }
 
 static int dwmac4_wrback_get_rx_status(struct rte_eth_stats *x,
-				       struct dma_desc *p,unsigned int *len)
+				       struct dma_desc *p, unsigned int *len,
+				       int rx_coe_type)
 {
 	unsigned int rdes2 = rte_le_to_cpu_32(p->des2);
 	unsigned int rdes3 = rte_le_to_cpu_32(p->des3);
@@ -204,7 +205,7 @@ static void dwmac4_rd_init_tx_desc(struct dma_desc *p, int mode, int end)
 
 static void dwmac4_rd_prepare_tx_desc(struct dma_desc *p, int is_fs, int len,
 				      bool csum_flag, int mode, bool tx_own,
-				      bool ls, unsigned int tot_pkt_len)
+				      bool ls, unsigned int tot_pkt_len, bool last_desc)
 {
 	unsigned int tdes3 = 0;
 

@@ -183,7 +183,6 @@ static void dwmac_mmc_ctrl(void __iomem *mmcaddr, unsigned int mode)
 	u32 value = readl(mmcaddr + MMC_CNTRL);
 
 	value |= (mode & 0x3F);
-
 	writel(value, mmcaddr + MMC_CNTRL);
 }
 

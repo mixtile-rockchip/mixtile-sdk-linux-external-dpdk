@@ -28,6 +28,9 @@
 #define SPEED_56000		56000
 #define SPEED_100000		100000
 
+#define WAKE_UCAST		(1 << 1)
+#define WAKE_MAGIC		(1 << 5)
+
 /* Synopsys Core versions */
 #define	DWMAC_CORE_3_40		0x34
 #define	DWMAC_CORE_3_50		0x35
@@ -613,6 +616,7 @@ struct stmmac_private {
 	int extend_desc;
 	void *mmcaddr;
 	void *ptpaddr;
+	unsigned int mtu;
 	unsigned int dma_buf_sz;
 	int use_riwt;
 	uint32_t rx_riwt;

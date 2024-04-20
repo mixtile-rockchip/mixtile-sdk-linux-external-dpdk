@@ -59,6 +59,52 @@ stmmac_get_id(struct stmmac_private *priv, uint32_t id_reg)
 	return reg & GENMASK(7, 0);
 }
 
+static void stmmac_dwmac_mode_quirk(struct stmmac_private *priv)
+{
+	struct mac_device_info *mac = priv->hw;
+
+	if (priv->chain_mode) {
+		STMMAC_PMD_INFO("Chain mode enabled\n");
+		priv->mode = STMMAC_CHAIN_MODE;
+		//mac->mode = &chain_mode_ops;
+	} else {
+		STMMAC_PMD_INFO("Ring mode enabled\n");
+		priv->mode = STMMAC_RING_MODE;
+		mac->mode = &ring_mode_ops;
+	}
+}
+
+static int stmmac_dwmac1_quirks(struct stmmac_private *priv)
+{
+	struct mac_device_info *mac = priv->hw;
+
+	if (priv->plat->enh_desc) {
+		STMMAC_PMD_INFO("Enhanced/Alternate descriptors\n");
+
+		/* GMAC older than 3.50 has no extended descriptors */
+		if (priv->synopsys_id >= DWMAC_CORE_3_50) {
+			STMMAC_PMD_INFO("Enabled extended descriptors\n");
+			priv->extend_desc = 1;
+		} else {
+			STMMAC_PMD_WARN("Extended descriptors not supported\n");
+		}
+
+		//mac->desc = &enh_desc_ops;
+	} else {
+		STMMAC_PMD_INFO("Normal descriptors\n");
+		mac->desc = &ndesc_ops;
+	}
+
+	stmmac_dwmac_mode_quirk(priv);
+	return 0;
+}
+
+static int stmmac_dwmac4_quirks(struct stmmac_private *priv)
+{
+	stmmac_dwmac_mode_quirk(priv);
+	return 0;
+}
+
 static const struct stmmac_hwif_entry {
 	bool gmac;
 	bool gmac4;
@@ -76,6 +122,22 @@ static const struct stmmac_hwif_entry {
 	int (*quirks)(struct stmmac_private *priv);
 } stmmac_hw[] = {
 	{
+		.gmac = true,
+		.gmac4 = false,
+		.min_id = 0,
+		.regs = {
+			.ptp_off = PTP_GMAC3_X_OFFSET,
+			.mmc_off = MMC_GMAC3_X_OFFSET,
+		},
+		.desc = NULL,
+		.dma = &dwmac1000_dma_ops,
+		.mac = &dwmac1000_ops,
+		.mode = NULL,
+		.tc = NULL,
+		.mmc = &dwmac_mmc_ops,
+		.setup = dwmac1000_setup,
+		.quirks = stmmac_dwmac1_quirks,
+	}, {
 		.gmac = false,
 		.gmac4 = true,
 		.min_id = DWMAC_CORE_4_10,
@@ -152,6 +214,9 @@ stmmac_hwif_init(struct stmmac_private *priv)
 		priv->ptpaddr = (uint8_t *)priv->ioaddr_v + entry->regs.ptp_off;
 		priv->mmcaddr = (uint8_t *)priv->ioaddr_v + entry->regs.mmc_off;
 
+		STMMAC_PMD_INFO("HW IF (ptpaddr=0x%x, mmcaddr=0x%x)\n",
+			entry->regs.ptp_off, entry->regs.mmc_off);
+
 		/* Entry found */
 		if (needs_setup) {
 			ret = entry->setup(priv);
@@ -159,10 +224,13 @@ stmmac_hwif_init(struct stmmac_private *priv)
 				return ret;
 		}
 
+		/* Save quirks, if needed for posterior use */
+		priv->hwif_quirks = entry->quirks;
+
 		return 0;
 	}
 
-	STMMAC_PMD_INFO("Failed to find HW IF (id=0x%x, gmac=%d/%d)\n",
+	STMMAC_PMD_ERR("Failed to find HW IF (id=0x%x, gmac=%d/%d)\n",
 			id, needs_gmac, needs_gmac4);
 	return -EINVAL;
 }
@@ -383,13 +451,11 @@ stmmac_eth_stop(struct rte_eth_dev *dev)
 	stmmac_disable(private);
 
 	for (q = 0; q < dev->data->nb_rx_queues; q++) {
-		STMMAC_PMD_ERR("stmmac_eth_stop rx queue");
 		rxq = private->rx_queues[q];
 		rxq->cur_rx = 0;
 	}
 
 	for (q = 0; q < dev->data->nb_tx_queues; q++) {
-		STMMAC_PMD_ERR("stmmac_eth_stop tx queue");
 		txq = private->tx_queues[q];
 		txq->cur_tx = 0;
 	}
@@ -546,17 +612,19 @@ stmmac_clear_rx_descriptors(struct stmmac_private *priv, uint32_t queue)
 	unsigned int i;
 
 	/* Clear the RX descriptors */
-	for (i = 0; i < rx_q->dma_rx_size; i++)
+	for (i = 0; i < rx_q->dma_rx_size; i++) {
 		if (priv->extend_desc)
 			stmmac_init_rx_desc(priv, &rx_q->dma_erx[i].basic,
 					priv->use_riwt, priv->mode,
 					(i == priv->dma_rx_size - 1),
 					priv->dma_buf_sz);
-		else
+		else {
 			stmmac_init_rx_desc(priv, &rx_q->dma_rx[i],
 					priv->use_riwt, priv->mode,
-					(i == priv->dma_rx_size - 1),
+					(i == rx_q->dma_rx_size - 1),
 					priv->dma_buf_sz);
+		}
+	}
 }
 
 static void
@@ -567,7 +635,7 @@ stmmac_clear_tx_descriptors(struct stmmac_private *priv, uint32_t queue)
 
 	/* Clear the TX descriptors */
 	for (i = 0; i < tx_q->dma_tx_size; i++) {
-		int last = (i == (priv->dma_tx_size - 1));
+		int last = (i == (tx_q->dma_tx_size - 1));
 		struct dma_desc *p;
 
 		if (priv->extend_desc)
@@ -640,7 +708,7 @@ stmmac_tx_queue_setup(struct rte_eth_dev *dev,
 	STMMAC_PMD_INFO("%s nb_desc: %d, total_tx_ring_size: %d\n", __func__,
 			nb_desc, private->total_tx_ring_size);
 
-	for (i = 0; i <txq->dma_tx_size; i++) {
+	for (i = 0; i < txq->dma_tx_size; i++) {
 		struct dma_desc *p;
 		if (private->extend_desc)
 			p = &((txq->dma_etx + i)->basic);
@@ -787,6 +855,8 @@ stmmac_mmc_setup(struct stmmac_private *priv)
 			    MMC_CNTRL_PRESET | MMC_CNTRL_FULL_HALF_PRESET;
 
 	stmmac_mmc_intr_all_mask(priv, priv->mmcaddr);
+
+	STMMAC_PMD_ERR("MAC Management Counters\n");
 
 	if (priv->dma_cap.rmon) {
 		stmmac_mmc_ctrl(priv, priv->mmcaddr, mode);
@@ -1058,6 +1128,9 @@ stmmac_hw_setup(struct rte_eth_dev *dev)
 #define GMAC_PACKET_FILTER		0x00000008
 #define GMAC_PACKET_FILTER_PR		BIT(0)
 
+#define GMAC_FRAME_FILTER		0x00000004
+#define GMAC_FRAME_FILTER_PR		BIT(0)
+
 static int
 stmmac_promiscuous_enable(struct rte_eth_dev *dev)
 {
@@ -1065,10 +1138,17 @@ stmmac_promiscuous_enable(struct rte_eth_dev *dev)
 	uint32_t tmp;
 
 	private->flags |= IFF_PROMISC;
-	tmp = rte_read32((uint8_t *)private->ioaddr_v + GMAC_PACKET_FILTER);
-	tmp |= GMAC_PACKET_FILTER_PR;
-	rte_write32(rte_cpu_to_le_32(tmp),
-		(uint8_t *)private->ioaddr_v + GMAC_PACKET_FILTER);
+	if (private->plat->has_gmac4) {
+		tmp = rte_read32((uint8_t *)private->ioaddr_v + GMAC_PACKET_FILTER);
+		tmp |= GMAC_PACKET_FILTER_PR;
+		rte_write32(rte_cpu_to_le_32(tmp),
+			(uint8_t *)private->ioaddr_v + GMAC_PACKET_FILTER);
+	} else {
+		tmp = rte_read32((uint8_t *)private->ioaddr_v + GMAC_FRAME_FILTER);
+		tmp |= GMAC_FRAME_FILTER_PR;
+		rte_write32(rte_cpu_to_le_32(tmp),
+			(uint8_t *)private->ioaddr_v + GMAC_FRAME_FILTER);
+	}
 
 	return 0;
 }
@@ -1080,10 +1160,17 @@ stmmac_promiscuous_disable(struct rte_eth_dev *dev)
 	uint32_t tmp;
 
 	private->flags &= ~IFF_PROMISC;
-	tmp = rte_read32((uint8_t *)private->ioaddr_v + GMAC_PACKET_FILTER);
-	tmp &= ~GMAC_PACKET_FILTER_PR;
-	rte_write32(rte_cpu_to_le_32(tmp),
-		(uint8_t *)private->ioaddr_v + GMAC_PACKET_FILTER);
+	if (private->plat->has_gmac4) {
+		tmp = rte_read32((uint8_t *)private->ioaddr_v + GMAC_PACKET_FILTER);
+		tmp &= ~GMAC_PACKET_FILTER_PR;
+		rte_write32(rte_cpu_to_le_32(tmp),
+			(uint8_t *)private->ioaddr_v + GMAC_PACKET_FILTER);
+	} else {
+		tmp = rte_read32((uint8_t *)private->ioaddr_v + GMAC_FRAME_FILTER);
+		tmp &= ~GMAC_FRAME_FILTER_PR;
+		rte_write32(rte_cpu_to_le_32(tmp),
+			(uint8_t *)private->ioaddr_v + GMAC_FRAME_FILTER);
+	}
 
 	return 0;
 }
@@ -1223,7 +1310,7 @@ stmmac_hw_init(struct stmmac_private *priv)
 }
 
 static void
-stmmac_hw_config_init(struct stmmac_private *priv)
+stmmac_dwmac4_hw_config_init(struct stmmac_private *priv)
 {
 	priv->plat->rx_queues_to_use = STMMAC_MAX_Q;
 	priv->plat->tx_queues_to_use = STMMAC_MAX_Q;
@@ -1232,6 +1319,7 @@ stmmac_hw_config_init(struct stmmac_private *priv)
 	priv->plat->has_gmac = false;
 
 	/* mtu 1500 */
+	priv->mtu = 1500;
 	priv->dma_buf_sz = 1536;
 
 	priv->plat->force_thresh_dma_mode = 0;
@@ -1250,6 +1338,44 @@ stmmac_hw_config_init(struct stmmac_private *priv)
 	priv->plat->axi.axi_blen[4] = 16;
 	priv->plat->axi.axi_blen[5] = 8;
 	priv->plat->axi.axi_blen[6] = 4;
+}
+
+static void
+stmmac_dwmac1000_hw_config_init(struct stmmac_private *priv)
+{
+	priv->plat->rx_queues_to_use = STMMAC_MAX_Q;
+	priv->plat->tx_queues_to_use = STMMAC_MAX_Q;
+
+	priv->plat->has_gmac4 = false;
+	priv->plat->has_gmac = true;
+
+	/* mtu 1500 */
+	priv->mtu = 1500;
+	priv->dma_buf_sz = 1536;
+
+	priv->plat->force_thresh_dma_mode = 0;
+
+	priv->plat->tx_queues_cfg[0].mode_to_use = MTL_QUEUE_DCB;
+	priv->plat->rx_queues_cfg[0].mode_to_use = MTL_QUEUE_DCB;
+
+	/* DMA cfg */
+	priv->plat->dma_cfg.pbl = 8;
+	priv->plat->dma_cfg.pblx8 = 1;
+	priv->plat->dma_cfg.mixed_burst = 0;
+
+	priv->pause = 0xffff;
+}
+
+static void
+stmmac_hw_config_init(struct stmmac_private *priv)
+{
+	uint32_t version;
+
+	version = rte_read32((uint8_t *)priv->ioaddr_v + GMAC4_VERSION);
+	if ((version & GENMASK(7, 0)) == 0x51)
+		stmmac_dwmac4_hw_config_init(priv);
+	else
+		stmmac_dwmac1000_hw_config_init(priv);
 }
 
 static int
@@ -1285,15 +1411,15 @@ pmd_stmmac_probe(struct rte_vdev_device *vdev)
 		goto err;
 	}
 
-	/* setup board info structure */
-	stmmac_hw_config_init(private);
-
 	rc = stmmac_configure(private, id);
 	if (rc != 0)
 		return -ENOMEM;
 	rc = config_stmmac_uio(private);
 	if (rc != 0)
 		return -ENOMEM;
+
+	/* setup board info structure */
+	stmmac_hw_config_init(private);
 
 	private->rx_queues_to_use = private->plat->rx_queues_to_use;
 	private->tx_queues_to_use = private->plat->tx_queues_to_use;
@@ -1325,6 +1451,13 @@ pmd_stmmac_probe(struct rte_vdev_device *vdev)
 	rc  = stmmac_hw_init(private);
 	if (rc )
 		goto err;
+
+	/* Run HW quirks, if any */
+	if (private->hwif_quirks) {
+		rc = private->hwif_quirks(private);
+		if (rc)
+			goto failed_init;
+	}
 
 	rc = stmmac_eth_init(dev);
 	if (rc)
